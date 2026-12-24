@@ -1,40 +1,116 @@
-
-name: Build Windows EXE
+name: Build and Release
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - main
-      - master
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Versão a publicar (ex.: 1.0.0)"
+        required: true
+        default: "1.0.0"
+        type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
+    name: Build Windows installer
     runs-on: windows-latest
 
     steps:
-      - name: Baixar o código
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Configurar compilador C++
+      - name: Configure MSVC x64
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
-      - name: Compilar executável
+      - name: Determine version
         shell: pwsh
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
-          cl.exe /nologo /O2 /EHsc /DUNICODE /D_UNICODE TaskbarMiddleClick.cpp /link /SUBSYSTEM:WINDOWS user32.lib /OUT:TaskbarMiddleClick.exe
-          if ($LASTEXITCODE -ne 0) {
-            throw "A compilação falhou."
+          if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch") {
+            $version = $env:REQUESTED_VERSION
+            if ($version -notmatch '^\d+\.\d+\.\d+$') {
+              throw "Use uma versão no formato MAJOR.MINOR.PATCH, por exemplo 1.0.0."
+            }
+          }
+          else {
+            $version = "0.0.0"
           }
 
-      - name: Disponibilizar executável
+          "APP_VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Compile application (x64, static runtime)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          cl.exe /nologo /O2 /MT /EHsc /DUNICODE /D_UNICODE TaskbarMiddleClick.cpp /link /SUBSYSTEM:WINDOWS user32.lib /OUT:build\TaskbarMiddleClick.exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "A compilação do TaskbarMiddleClick.exe falhou."
+          }
+          if (-not (Test-Path "build\TaskbarMiddleClick.exe")) {
+            throw "O executável não foi gerado."
+          }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --version=6.7.1 --no-progress -y
+            if ($LASTEXITCODE -ne 0) {
+              throw "Não foi possível instalar o Inno Setup."
+            }
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "ISCC.exe não encontrado em: $iscc"
+          }
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          $versionArg = "/DAppVersion=`"$($env:APP_VERSION)`""
+          & $iscc $versionArg "TaskbarMiddleClick.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "A geração do instalador falhou."
+          }
+
+          $setup = "dist\TaskbarMiddleClick-Setup-$($env:APP_VERSION).exe"
+          if (-not (Test-Path $setup)) {
+            throw "O instalador esperado não foi criado: $setup"
+          }
+
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path $setup -Leaf)" | Set-Content "dist\SHA256SUMS.txt" -Encoding ascii
+
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TaskbarMiddleClick-Windows-x64
-          path: TaskbarMiddleClick.exe
+          name: TaskbarMiddleClick-Installer
+          path: |
+            dist/TaskbarMiddleClick-Setup-*.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: TaskbarMiddleClick v${{ inputs.version }}
+          generate_release_notes: true
+          files: |
+            dist/TaskbarMiddleClick-Setup-*.exe
+            dist/SHA256SUMS.txt
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
