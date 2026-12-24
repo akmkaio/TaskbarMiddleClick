@@ -6,6 +6,7 @@
 #include <cwctype>
 
 static HHOOK g_hook = nullptr;
+static HANDLE g_instanceMutex = nullptr;
 
 static bool contains(const std::wstring& s, const wchar_t* part) {
     std::wstring a = s, b = part;
@@ -86,10 +87,26 @@ static LRESULT CALLBACK mouseProc(int code, WPARAM wp, LPARAM lp) {
 }
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    // Evita instalar mais de um hook caso o programa seja iniciado duas vezes.
+    g_instanceMutex = CreateMutexW(nullptr, FALSE, L"Local\\TaskbarMiddleClick_SingleInstance");
+    if (!g_instanceMutex) {
+        MessageBoxW(nullptr, L"Não foi possível criar o controle de instância.",
+                    L"TaskbarMiddleClick", MB_OK | MB_ICONERROR);
+        return 1;
+    }
+
+    if (GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(g_instanceMutex);
+        g_instanceMutex = nullptr;
+        return 0;
+    }
+
     g_hook = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(nullptr), 0);
     if (!g_hook) {
         MessageBoxW(nullptr, L"Não foi possível instalar o monitor do mouse.",
                     L"TaskbarMiddleClick", MB_OK | MB_ICONERROR);
+        CloseHandle(g_instanceMutex);
+        g_instanceMutex = nullptr;
         return 1;
     }
 
@@ -98,6 +115,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+
     UnhookWindowsHookEx(g_hook);
+    CloseHandle(g_instanceMutex);
+    g_instanceMutex = nullptr;
     return 0;
 }
