@@ -41,7 +41,7 @@ jobs:
             }
           }
           else {
-            $version = "0.0.0"
+            $version = "1.0.0"
           }
 
           "APP_VERSION=$version" >> $env:GITHUB_ENV
@@ -76,8 +76,7 @@ jobs:
         shell: pwsh
         run: |
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          $versionArg = "/DAppVersion=`"$($env:APP_VERSION)`""
-          & $iscc $versionArg "TaskbarMiddleClick.iss"
+          & $iscc "TaskbarMiddleClick.iss"
           if ($LASTEXITCODE -ne 0) {
             throw "A geração do instalador falhou."
           }
