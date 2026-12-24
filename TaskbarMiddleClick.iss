@@ -1,6 +1,9 @@
 #define AppName "TaskbarMiddleClick"
 #define AppPublisher "akmkaio"
-#ifndef AppVersion
+
+#if GetEnv("APP_VERSION") != ""
+  #define AppVersion GetEnv("APP_VERSION")
+#else
   #define AppVersion "1.0.0"
 #endif
 
